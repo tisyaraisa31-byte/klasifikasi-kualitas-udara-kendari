@@ -1,0 +1,169 @@
+import streamlit as st
+import pandas as pd
+import numpy as np
+from pathlib import Path
+from sklearn.model_selection import train_test_split, StratifiedKFold, cross_val_score
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.naive_bayes import GaussianNB
+from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
+
+st.set_page_config(page_title="Klasifikasi Kualitas Udara Kendari", page_icon="🌿", layout="wide")
+FEATURES = ["PM10", "CO", "NO2", "SO2", "O3"]
+LABELS = ["Rendah", "Sedang", "Tinggi"]
+DATA_PATH = Path(__file__).parent / "data_kualitas_udara_kendari.csv"
+
+@st.cache_data
+def load_data():
+    df = pd.read_csv(DATA_PATH, parse_dates=["date"])
+    needed = ["date", "PM2.5", *FEATURES]
+    df = df[needed].dropna().copy()
+    df[FEATURES + ["PM2.5"]] = df[FEATURES + ["PM2.5"]].apply(pd.to_numeric, errors="coerce")
+    return df.dropna()
+
+@st.cache_resource
+def train_models():
+    df = load_data()
+    df["Kategori"] = pd.qcut(df["PM2.5"], q=3, labels=LABELS, duplicates="drop")
+    df = df.dropna(subset=["Kategori"])
+    X, y = df[FEATURES], df["Kategori"]
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.20, random_state=42, stratify=y
+    )
+    dt = DecisionTreeClassifier(max_depth=5, random_state=42)
+    nb = GaussianNB()
+    dt.fit(X_train, y_train)
+    nb.fit(X_train, y_train)
+    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    metrics = {}
+    for name, model in [("Decision Tree", dt), ("Naive Bayes", nb)]:
+        pred = model.predict(X_test)
+        scores = cross_val_score(model, X, y, cv=cv, scoring="accuracy")
+        metrics[name] = {
+            "accuracy": accuracy_score(y_test, pred),
+            "cv": scores.mean(),
+            "report": classification_report(y_test, pred, labels=LABELS, output_dict=True, zero_division=0),
+            "matrix": confusion_matrix(y_test, pred, labels=LABELS),
+        }
+    thresholds = {f: {"rendah": df[f].quantile(1/3), "tinggi": df[f].quantile(2/3)} for f in FEATURES}
+    return df, dt, nb, metrics, thresholds
+
+RULES = [
+    ("R1", [("PM10", "tinggi"), ("NO2", "tinggi")], "Tinggi", 0.80),
+    ("R2", [("PM10", "tinggi"), ("SO2", "tinggi")], "Tinggi", 0.75),
+    ("R3", [("NO2", "tinggi"), ("CO", "tinggi")], "Tinggi", 0.70),
+    ("R4", [("PM10", "rendah"), ("NO2", "rendah")], "Rendah", 0.80),
+    ("R5", [("PM10", "rendah"), ("SO2", "rendah")], "Rendah", 0.70),
+    ("R6", [("CO", "rendah"), ("NO2", "rendah")], "Rendah", 0.65),
+    ("R7", [("PM10", "sedang"), ("NO2", "sedang")], "Sedang", 0.65),
+    ("R8", [("SO2", "sedang"), ("O3", "sedang")], "Sedang", 0.60),
+]
+
+def run_rules(values, thresholds):
+    facts = {}
+    for f in FEATURES:
+        if values[f] <= thresholds[f]["rendah"]:
+            facts[f] = "rendah"
+        elif values[f] <= thresholds[f]["tinggi"]:
+            facts[f] = "sedang"
+        else:
+            facts[f] = "tinggi"
+    active, combined = [], {label: 0.0 for label in LABELS}
+    for code, conditions, conclusion, cf_rule in RULES:
+        if all(facts[f] == category for f, category in conditions):
+            active.append({
+                "Aturan": code,
+                "Kondisi": " DAN ".join(f"{f} {cat}" for f, cat in conditions),
+                "Kesimpulan": conclusion,
+                "CF aturan": cf_rule,
+            })
+            old = combined[conclusion]
+            combined[conclusion] = old + cf_rule * (1 - old)
+    if not active:
+        return facts, active, "Belum dapat ditentukan", 0.0, combined
+    conclusion = max(combined, key=combined.get)
+    return facts, active, conclusion, combined[conclusion], combined
+
+try:
+    data, model_dt, model_nb, metrics, thresholds = train_models()
+except Exception as e:
+    st.error(f"Data atau model gagal disiapkan: {e}")
+    st.stop()
+
+st.title("🌿 Klasifikasi Kualitas Udara Kota Kendari")
+st.write("Prototipe penelitian menggunakan Decision Tree, Naive Bayes, Forward Chaining, dan Certainty Factor.")
+st.warning("Kategori Rendah/Sedang/Tinggi dalam aplikasi ini adalah kategori relatif berdasarkan pembagian tertil PM2.5 pada dataset, bukan kategori ISPU resmi. Satuan dan periode rata-rata seluruh polutan perlu diverifikasi sebelum hasil digunakan untuk keputusan kesehatan.")
+
+with st.sidebar:
+    st.header("Tentang data")
+    st.write(f"**Jumlah data:** {len(data):,} hari")
+    st.write(f"**Rentang tanggal:** {data['date'].min().date()} – {data['date'].max().date()}")
+    st.write("**Sumber:** data historis AQICN Kendari Mandonga yang disiapkan untuk proyek ini.")
+    st.caption("Bobot CF adalah bobot awal prototipe dan belum divalidasi oleh pakar.")
+
+tab_demo, tab_eval, tab_data, tab_method = st.tabs(["🔎 Coba Prediksi", "📊 Evaluasi Model", "🗃️ Dataset", "ℹ️ Metode & Batasan"])
+
+with tab_demo:
+    st.subheader("Masukkan nilai parameter polutan")
+    st.caption("Nilai awal diisi dari contoh demo. Gunakan satuan dan skala yang sama dengan data sumber.")
+    c1, c2, c3 = st.columns(3)
+    defaults = {"PM10": 20.0, "CO": 1.5, "NO2": 25.0, "SO2": 3.0, "O3": 40.0}
+    inputs = {}
+    for i, f in enumerate(FEATURES):
+        col = [c1, c2, c3][i % 3]
+        low = float(data[f].min())
+        high = float(data[f].max())
+        val = min(max(defaults[f], low), high)
+        inputs[f] = col.number_input(f, min_value=0.0, max_value=max(high * 2, 1.0), value=float(val), step=0.1, format="%.3f")
+    if st.button("Analisis kualitas udara", type="primary", use_container_width=True):
+        row = pd.DataFrame([inputs], columns=FEATURES)
+        dt_pred = str(model_dt.predict(row)[0])
+        nb_pred = str(model_nb.predict(row)[0])
+        facts, active, cf_pred, cf_value, all_cf = run_rules(inputs, thresholds)
+        st.markdown("### Hasil klasifikasi")
+        a, b, c = st.columns(3)
+        a.metric("Decision Tree", dt_pred)
+        b.metric("Naive Bayes", nb_pred)
+        c.metric("Forward Chaining + CF", cf_pred)
+        if cf_pred != "Belum dapat ditentukan":
+            st.metric("CF gabungan tertinggi", f"{cf_value:.0%}")
+        else:
+            st.info("Tidak ada aturan yang aktif. Sistem tidak memaksakan kesimpulan.")
+        st.markdown("#### Fakta yang terbentuk")
+        st.dataframe(pd.DataFrame([{"Parameter": k, "Nilai input": inputs[k], "Kategori relatif": v} for k, v in facts.items()]), hide_index=True, use_container_width=True)
+        st.markdown("#### Aturan yang aktif")
+        if active:
+            st.dataframe(pd.DataFrame(active), hide_index=True, use_container_width=True)
+        else:
+            st.write("Tidak ada aturan yang aktif untuk kombinasi ini.")
+        st.markdown("#### CF gabungan per kategori")
+        st.dataframe(pd.DataFrame([{"Kategori": k, "CF": v, "CF (%)": f"{v:.1%}"} for k, v in all_cf.items()]), hide_index=True, use_container_width=True)
+        st.caption("CF adalah nilai dukungan dari aturan prototipe, bukan probabilitas terkalibrasi atau pengukuran ISPU resmi.")
+
+with tab_eval:
+    st.subheader("Perbandingan model")
+    eval_df = pd.DataFrame([{"Model": name, "Akurasi data uji": v["accuracy"], "CV 5-fold": v["cv"]} for name, v in metrics.items()])
+    st.dataframe(eval_df.style.format({"Akurasi data uji": "{:.2%}", "CV 5-fold": "{:.2%}"}), hide_index=True, use_container_width=True)
+    for name, v in metrics.items():
+        with st.expander(f"Detail evaluasi — {name}", expanded=(name == "Decision Tree")):
+            report = pd.DataFrame(v["report"]).T
+            st.dataframe(report.style.format(precision=3), use_container_width=True)
+            cm = pd.DataFrame(v["matrix"], index=[f"Aktual {x}" for x in LABELS], columns=[f"Prediksi {x}" for x in LABELS])
+            st.write("Confusion matrix")
+            st.dataframe(cm, use_container_width=True)
+
+with tab_data:
+    st.subheader("Cuplikan dataset")
+    st.dataframe(data.head(20), hide_index=True, use_container_width=True)
+    st.download_button("Unduh dataset CSV", data=data.to_csv(index=False).encode("utf-8"), file_name="dataset_kualitas_udara_kendari.csv", mime="text/csv")
+    st.write("Ringkasan statistik parameter")
+    st.dataframe(data[FEATURES + ["PM2.5"]].describe().T, use_container_width=True)
+
+with tab_method:
+    st.subheader("Alur sistem")
+    st.markdown("1. Data historis digabungkan berdasarkan tanggal.\n2. Label relatif dibentuk dari tiga kelompok nilai PM2.5.\n3. Decision Tree dan Gaussian Naive Bayes dilatih dan dibandingkan.\n4. Input pengguna diproses oleh dua model.\n5. Forward Chaining memeriksa delapan aturan IF–THEN dan menggabungkan CF untuk kesimpulan yang sama.")
+    st.subheader("Etika, risiko, dan batasan")
+    st.markdown("- Dataset berisi ringkasan historis dan satuan/periode rata-rata polutan belum diverifikasi sepenuhnya.\n- Kategori relatif tidak boleh disebut sebagai ISPU resmi atau dipakai untuk keputusan medis.\n- Kesalahan prediksi dapat menyesatkan; tampilkan batasan dan anjurkan pengguna memeriksa sumber pemantauan resmi.\n- Bobot CF adalah asumsi awal, bukan hasil konsultasi pakar.\n- Pengembangan selanjutnya perlu validasi pakar, pemeriksaan kualitas data, dan evaluasi berdasarkan pemisahan waktu.")
+    st.markdown("**Kaitan SDGs:** SDG 3 (Kehidupan Sehat dan Sejahtera) dan SDG 11 (Kota dan Permukiman yang Berkelanjutan), sebagai dukungan informasi dan edukasi, bukan sistem peringatan resmi.")
+
+st.divider()
+st.caption("Proyek akademik Kecerdasan Buatan. Hasil bersifat eksploratif dan tidak menggantikan data resmi pemantauan kualitas udara.")
