@@ -16,18 +16,92 @@ FEATURES = ["PM10", "CO", "NO2", "SO2", "O3"]
 LABELS = ["Rendah", "Sedang", "Tinggi"]
 DATA_PATH = Path(__file__).parent / "data_kualitas_udara_kendari.csv"
 
+
 @st.cache_data
 def load_data():
-    df = pd.read_csv(DATA_PATH, parse_dates=["date"])
-    needed = ["date", "PM2.5", *FEATURES]
-    df = df[needed].dropna().copy()
-    df[FEATURES + ["PM2.5"]] = df[FEATURES + ["PM2.5"]].apply(pd.to_numeric, errors="coerce")
-    return df.dropna()
+    # 1. Pastikan file dataset tersedia
+    if not DATA_PATH.exists():
+        raise FileNotFoundError(
+            f"File dataset tidak ditemukan: {DATA_PATH.name}"
+        )
 
+    # 2. Baca dataset
+    df = pd.read_csv(DATA_PATH)
+
+    # 3. Pastikan seluruh kolom wajib tersedia
+    needed = ["date", "PM2.5", *FEATURES]
+    missing_columns = [
+        col for col in needed if col not in df.columns
+    ]
+
+    if missing_columns:
+        raise ValueError(
+            "Kolom wajib tidak ditemukan: "
+            + ", ".join(missing_columns)
+        )
+
+    # 4. Ambil kolom yang digunakan aplikasi
+    df = df[needed].copy()
+    jumlah_awal = len(df)
+
+    # 5. Konversi tanggal dan nilai polutan
+    df["date"] = pd.to_datetime(
+        df["date"],
+        errors="coerce"
+    )
+
+    numeric_columns = ["PM2.5", *FEATURES]
+
+    for col in numeric_columns:
+        df[col] = pd.to_numeric(
+            df[col],
+            errors="coerce"
+        )
+
+    # 6. Hapus baris dengan tanggal atau nilai yang tidak valid
+    df = df.replace([np.inf, -np.inf], np.nan)
+    df = df.dropna(subset=needed).copy()
+
+    jumlah_valid = len(df)
+    jumlah_dibuang = jumlah_awal - jumlah_valid
+
+    if df.empty:
+        raise ValueError(
+            "Dataset kosong setelah proses pembersihan."
+        )
+
+    # 7. Pastikan tanggal tidak memiliki duplikat
+    jumlah_duplikat = int(df["date"].duplicated().sum())
+
+    if jumlah_duplikat > 0:
+        raise ValueError(
+            f"Ditemukan {jumlah_duplikat} tanggal duplikat. "
+            "Periksa dataset sumber sebelum melanjutkan."
+        )
+
+    # 8. Urutkan data berdasarkan tanggal
+    df = df.sort_values("date").reset_index(drop=True)
+
+    # 9. Pastikan nilai polutan tidak negatif
+    if (df[numeric_columns] < 0).any().any():
+        raise ValueError(
+            "Dataset mengandung nilai polutan negatif. "
+            "Periksa sumber data sebelum digunakan."
+        )
+
+    # 10. Simpan ringkasan pemeriksaan dataset
+    ringkasan = {
+        "jumlah_baris_awal": jumlah_awal,
+        "jumlah_baris_valid": jumlah_valid,
+        "jumlah_baris_dibuang": jumlah_dibuang,
+        "jumlah_tanggal_duplikat": jumlah_duplikat
+    }
+
+    return df, ringkasan
 
 @st.cache_resource
 def train_models():
-    df = load_data()
+df, ringkasan_dataset = load_data()
 
     # Urutkan data berdasarkan tanggal
     df = df.sort_values("date").reset_index(drop=True)
@@ -107,6 +181,11 @@ def train_models():
         batas_rendah_fold = fold_train["PM2.5"].quantile(1 / 3)
         batas_tinggi_fold = fold_train["PM2.5"].quantile(2 / 3)
 
+        if batas_rendah_fold >= batas_tinggi_fold:
+            raise ValueError(
+                f"Batas kategori tidak valid pada fold {fold}"
+            )
+
         bins_fold = [
             -np.inf,
             batas_rendah_fold,
@@ -139,30 +218,34 @@ def train_models():
             "Validasi Tinggi": int((y_fold_val == "Tinggi").sum())
         })
 
-
-
     for name, model in [
         ("Decision Tree", dt),
         ("Naive Bayes", nb)
     ]:
-        # Evaluasi pada 20% data terakhir
+        # Evaluasi pada data uji kronologis 20% terakhir
         pred = model.predict(X_test)
         accuracy = accuracy_score(y_test, pred)
 
-        # Validasi silang kronologis dengan batas kategori
-        # yang dihitung hanya dari data latih setiap fold
+        # Cross-validation berdasarkan urutan waktu
         scores = []
 
-        for train_idx, val_idx in cv.split(X_train):
+        for fold, (train_idx, val_idx) in enumerate(
+            cv.split(X_train), start=1
+        ):
             fold_train = train_df.iloc[train_idx].copy()
             fold_val = train_df.iloc[val_idx].copy()
 
-            batas_rendah_fold = fold_train["PM2.5"].quantile(1 / 3)
-            batas_tinggi_fold = fold_train["PM2.5"].quantile(2 / 3)
+            # Batas kategori hanya dihitung dari data latih fold
+            batas_rendah_fold = (
+                fold_train["PM2.5"].quantile(1 / 3)
+            )
+            batas_tinggi_fold = (
+                fold_train["PM2.5"].quantile(2 / 3)
+            )
 
             if batas_rendah_fold >= batas_tinggi_fold:
                 raise ValueError(
-                    f"Batas kategori tidak valid pada fold {len(scores) + 1}"
+                    f"Batas kategori tidak valid pada fold {fold}."
                 )
 
             bins_fold = [
@@ -186,18 +269,34 @@ def train_models():
                 include_lowest=True
             )
 
-            model_fold = clone(model)
-            model_fold.fit(fold_train[FEATURES], y_fold_train)
+            # Pastikan tidak ada target kosong
+            if y_fold_train.isna().any() or y_fold_val.isna().any():
+                raise ValueError(
+                    f"Ada label kosong pada fold {fold}."
+                )
 
-            pred_fold = model_fold.predict(fold_val[FEATURES])
-            skor_fold = accuracy_score(y_fold_val, pred_fold)
+            # Latih model baru pada setiap fold
+            model_fold = clone(model)
+            model_fold.fit(
+                fold_train[FEATURES],
+                y_fold_train
+            )
+
+            pred_fold = model_fold.predict(
+                fold_val[FEATURES]
+            )
+
+            skor_fold = accuracy_score(
+                y_fold_val,
+                pred_fold
+            )
             scores.append(skor_fold)
 
         metrics[name] = {
-            "fold_features": fold_features,
             "accuracy": accuracy,
             "cv": float(np.mean(scores)),
             "cv_scores": scores,
+            "fold_features": fold_features,
             "fold_distribution": fold_distribution,
             "report": classification_report(
                 y_test,
@@ -213,6 +312,7 @@ def train_models():
             )
         }
 
+
     # Batas kategori relatif untuk aturan Forward Chaining
     # dihitung dari data latih saja
     thresholds = {
@@ -226,8 +326,7 @@ def train_models():
     # Gabungkan kembali data untuk ditampilkan di aplikasi
     df = pd.concat([train_df, test_df]).sort_values("date")
 
-    return df, dt, nb, metrics, thresholds 
-
+return df, dt, nb, metrics, thresholds, ringkasan_dataset
 
 RULES = [
     ("R1", [("PM10", "tinggi"), ("NO2", "tinggi")], "Tinggi", 0.80),
@@ -266,7 +365,15 @@ def run_rules(values, thresholds):
     return facts, active, conclusion, combined[conclusion], combined
 
 try:
-    data, model_dt, model_nb, metrics, thresholds = train_models()
+(
+    data,
+    model_dt,
+    model_nb,
+    metrics,
+    thresholds,
+    ringkasan_dataset
+) = train_models()
+
 except Exception as e:
     st.error(f"Data atau model gagal disiapkan: {e}")
     st.stop()
@@ -326,11 +433,13 @@ with tab_eval:
     eval_df = pd.DataFrame([{"Model": name, "Akurasi data uji": v["accuracy"], "CV 5-fold": v["cv"]} for name, v in metrics.items()])
     st.dataframe(eval_df.style.format({"Akurasi data uji": "{:.2%}", "CV 5-fold": "{:.2%}"}), hide_index=True, use_container_width=True)
     st.subheader("Hasil Cross-Validation Setiap Fold")
+    st.subheader("Distribusi Kategori pada Setiap Fold")
+
 
     for name, hasil in metrics.items():
         st.write(f"**{name}**")
+        
         st.write("Skor setiap fold:")
-
         fold_df = pd.DataFrame({
             "Fold": [1, 2, 3, 4, 5],
             "Akurasi": hasil["cv_scores"]
@@ -345,8 +454,6 @@ with tab_eval:
         st.write(
             f"Rata-rata CV: {hasil['cv']:.2%}"
         )
-
-        st.subheader("Distribusi Kategori pada Setiap Fold")
 
     fold_info_df = pd.DataFrame(
         metrics["Decision Tree"]["fold_distribution"]
@@ -390,6 +497,43 @@ with tab_data:
 
     # Pastikan data diurutkan berdasarkan tanggal
     data_tampil = data.sort_values("date").reset_index(drop=True)
+
+    
+    st.subheader("Pemeriksaan Kualitas Dataset")
+
+   st.subheader("Pemeriksaan Kualitas Dataset")
+
+    col1, col2, col3 = st.columns(3)
+
+    col1.metric(
+        "Baris Awal",
+        f"{ringkasan_dataset['jumlah_baris_awal']:,}"
+    )
+
+    col2.metric(
+        "Baris Valid",
+        f"{ringkasan_dataset['jumlah_baris_valid']:,}"
+    )
+
+    col3.metric(
+        "Baris Dibuang",
+        f"{ringkasan_dataset['jumlah_baris_dibuang']:,}"
+    )
+
+    st.caption(
+        "Jumlah baris valid dihitung setelah konversi tipe data "
+        "dan penghapusan baris dengan nilai yang tidak valid."
+    )
+    col1, col2, col3 = st.columns(3)
+
+    col1.metric("Baris Awal", f"{jumlah_awal:,}")
+    col2.metric("Baris Valid", f"{jumlah_valid:,}")
+    col3.metric("Baris Dibuang", f"{jumlah_dibuang:,}")
+
+    st.caption(
+        "Baris valid adalah data setelah konversi tipe, "
+        "pembersihan nilai kosong, dan pemeriksaan nilai tak hingga."
+    )
 
     # Informasi jumlah data dan rentang tanggal
     col1, col2, col3 = st.columns(3)
