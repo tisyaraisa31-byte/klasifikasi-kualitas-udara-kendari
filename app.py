@@ -97,9 +97,10 @@ def train_models():
         print(name, "Hasil setiap fold:", scores)
         print(name, "Rata-rata CV:", scores.mean())
 
-        metrics[name] = {
+      metrics[name] = {
             "accuracy": accuracy_score(y_test, pred),
             "cv": scores.mean(),
+            "cv_scores": scores.tolist(),
             "report": classification_report(
                 y_test,
                 pred,
@@ -127,12 +128,8 @@ def train_models():
     # Gabungkan kembali data untuk ditampilkan di aplikasi
     df = pd.concat([train_df, test_df]).sort_values("date")
 
-df, dt, nb, metrics, thresholds = train_models()
+return df, dt, nb, metrics, thresholds 
 
-for name, hasil in metrics.items():
-    st.write(name)
-    st.write("Skor setiap fold:", hasil["cv_scores"])
-    st.write("Rata-rata CV:", hasil["cv"])
 
 RULES = [
     ("R1", [("PM10", "tinggi"), ("NO2", "tinggi")], "Tinggi", 0.80),
@@ -230,6 +227,26 @@ with tab_eval:
     st.subheader("Perbandingan model")
     eval_df = pd.DataFrame([{"Model": name, "Akurasi data uji": v["accuracy"], "CV 5-fold": v["cv"]} for name, v in metrics.items()])
     st.dataframe(eval_df.style.format({"Akurasi data uji": "{:.2%}", "CV 5-fold": "{:.2%}"}), hide_index=True, use_container_width=True)
+    st.subheader("Hasil Cross-Validation Setiap Fold")
+
+    for name, hasil in metrics.items():
+        st.write(f"**{name}**")
+        st.write("Skor setiap fold:")
+
+        fold_df = pd.DataFrame({
+            "Fold": [1, 2, 3, 4, 5],
+            "Akurasi": hasil["cv_scores"]
+        })
+
+        st.dataframe(
+            fold_df.style.format({"Akurasi": "{:.2%}"}),
+            hide_index=True,
+            use_container_width=True
+        )
+
+        st.write(
+            f"Rata-rata CV: {hasil['cv']:.2%}"
+        )
     for name, v in metrics.items():
         with st.expander(f"Detail evaluasi — {name}", expanded=(name == "Decision Tree")):
             report = pd.DataFrame(v["report"]).T
