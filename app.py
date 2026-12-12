@@ -101,7 +101,7 @@ def load_data():
 
 @st.cache_resource
 def train_models():
-df, ringkasan_dataset = load_data()
+    def, ringkasan_dataset = load_data()
 
     # Urutkan data berdasarkan tanggal
     df = df.sort_values("date").reset_index(drop=True)
