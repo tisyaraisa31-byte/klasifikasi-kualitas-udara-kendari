@@ -94,6 +94,8 @@ def train_models():
             cv=cv,
             scoring="accuracy"
         )
+        print(name, "Hasil setiap fold:", scores)
+        print(name, "Rata-rata CV:", scores.mean())
 
         metrics[name] = {
             "accuracy": accuracy_score(y_test, pred),
