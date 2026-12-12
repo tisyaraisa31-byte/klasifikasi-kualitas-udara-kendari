@@ -94,10 +94,8 @@ def train_models():
             cv=cv,
             scoring="accuracy"
         )
-        print(name, "Hasil setiap fold:", scores)
-        print(name, "Rata-rata CV:", scores.mean())
 
-     metrics[name] = {
+        metrics[name] = {
             "accuracy": accuracy_score(y_test, pred),
             "cv": scores.mean(),
             "cv_scores": scores.tolist(),
@@ -112,9 +110,8 @@ def train_models():
                 y_test,
                 pred,
                 labels=LABELS
-            ),
+            )
         }
-
     # Batas kategori relatif untuk aturan Forward Chaining
     # dihitung dari data latih saja
     thresholds = {
