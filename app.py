@@ -34,6 +34,8 @@ DATA_PATH = (
     / "data_kualitas_udara_kendari.csv"
 )
 
+DATA_COLUMNS = ["date", "PM2.5", *FEATURES]
+
 
 # =========================================================
 # 2. MEMUAT DAN MEMERIKSA DATASET
@@ -48,10 +50,8 @@ def load_data():
 
     df = pd.read_csv(DATA_PATH)
 
-    required_columns = ["date", "PM2.5", *FEATURES]
-
     missing_columns = [
-        col for col in required_columns
+        col for col in DATA_COLUMNS
         if col not in df.columns
     ]
 
@@ -61,8 +61,8 @@ def load_data():
             + ", ".join(missing_columns)
         )
 
-    # Gunakan kolom yang diperlukan aplikasi.
-    df = df[required_columns].copy()
+    # Gunakan hanya kolom yang diperlukan.
+    df = df[DATA_COLUMNS].copy()
     jumlah_awal = len(df)
 
     # Konversi tanggal.
@@ -80,15 +80,14 @@ def load_data():
             errors="coerce",
         )
 
-    # Ubah nilai tak hingga menjadi nilai kosong.
+    # Bersihkan nilai tak hingga dan nilai kosong.
     df = df.replace(
         [np.inf, -np.inf],
         np.nan,
     )
 
-    # Hapus baris dengan tanggal atau nilai tidak valid.
     df = df.dropna(
-        subset=required_columns
+        subset=DATA_COLUMNS,
     ).copy()
 
     jumlah_valid = len(df)
@@ -110,7 +109,7 @@ def load_data():
             "Periksa dataset sumber sebelum melanjutkan."
         )
 
-    # Urutkan data berdasarkan waktu.
+    # Urutkan berdasarkan tanggal.
     df = (
         df.sort_values("date")
         .reset_index(drop=True)
@@ -122,7 +121,6 @@ def load_data():
             "Dataset mengandung nilai polutan negatif."
         )
 
-    # Ringkasan pemeriksaan dataset.
     ringkasan = {
         "jumlah_baris_awal": jumlah_awal,
         "jumlah_baris_valid": jumlah_valid,
@@ -146,7 +144,6 @@ def train_models():
         .reset_index(drop=True)
     )
 
-    # Pastikan data cukup untuk pembagian dan cross-validation.
     if len(df) < 10:
         raise ValueError(
             "Jumlah data terlalu sedikit untuk evaluasi model."
@@ -163,7 +160,7 @@ def train_models():
             "Data latih atau data uji kosong."
         )
 
-    # Batas kategori PM2.5 dihitung dari data latih.
+    # Batas kategori relatif PM2.5 dari data latih.
     batas_rendah = train_df["PM2.5"].quantile(1 / 3)
     batas_tinggi = train_df["PM2.5"].quantile(2 / 3)
 
@@ -179,7 +176,6 @@ def train_models():
         np.inf,
     ]
 
-    # Terapkan batas yang sama pada data latih dan data uji.
     train_df["Kategori"] = pd.cut(
         train_df["PM2.5"],
         bins=bins,
@@ -208,7 +204,7 @@ def train_models():
     X_test = test_df[FEATURES]
     y_test = test_df["Kategori"]
 
-    # Model klasifikasi.
+    # Inisialisasi dan pelatihan model.
     dt = DecisionTreeClassifier(
         max_depth=5,
         random_state=42,
@@ -227,7 +223,7 @@ def train_models():
     fold_distribution = []
 
     # -----------------------------------------------------
-    # 3A. Ringkasan fitur pada setiap fold
+    # 3A. Ringkasan fitur setiap fold
     # -----------------------------------------------------
 
     for fold, (train_idx, val_idx) in enumerate(
@@ -266,22 +262,24 @@ def train_models():
         fold_train = train_df.iloc[train_idx]
         fold_val = train_df.iloc[val_idx]
 
-        batas_rendah_fold = (
+        # Batas kategori dihitung dari bagian latih fold.
+        rendah_fold = (
             fold_train["PM2.5"].quantile(1 / 3)
         )
-        batas_tinggi_fold = (
+
+        tinggi_fold = (
             fold_train["PM2.5"].quantile(2 / 3)
         )
 
-        if batas_rendah_fold >= batas_tinggi_fold:
+        if rendah_fold >= tinggi_fold:
             raise ValueError(
                 f"Batas kategori tidak valid pada fold {fold}."
             )
 
         bins_fold = [
             -np.inf,
-            batas_rendah_fold,
-            batas_tinggi_fold,
+            rendah_fold,
+            tinggi_fold,
             np.inf,
         ]
 
@@ -322,14 +320,14 @@ def train_models():
         })
 
     # -----------------------------------------------------
-    # 3C. Evaluasi Decision Tree dan Naive Bayes
+    # 3C. Evaluasi kedua model
     # -----------------------------------------------------
 
     for name, model in [
         ("Decision Tree", dt),
         ("Naive Bayes", nb),
     ]:
-        # Evaluasi pada 20% data paling akhir.
+        # Evaluasi pada data uji kronologis.
         pred = model.predict(X_test)
 
         accuracy = accuracy_score(
@@ -337,7 +335,6 @@ def train_models():
             pred,
         )
 
-        # Skor cross-validation.
         scores = []
 
         for fold, (train_idx, val_idx) in enumerate(
@@ -347,22 +344,23 @@ def train_models():
             fold_train = train_df.iloc[train_idx]
             fold_val = train_df.iloc[val_idx]
 
-            batas_rendah_fold = (
+            rendah_fold = (
                 fold_train["PM2.5"].quantile(1 / 3)
             )
-            batas_tinggi_fold = (
+
+            tinggi_fold = (
                 fold_train["PM2.5"].quantile(2 / 3)
             )
 
-            if batas_rendah_fold >= batas_tinggi_fold:
+            if rendah_fold >= tinggi_fold:
                 raise ValueError(
                     f"Batas kategori tidak valid pada fold {fold}."
                 )
 
             bins_fold = [
                 -np.inf,
-                batas_rendah_fold,
-                batas_tinggi_fold,
+                rendah_fold,
+                tinggi_fold,
                 np.inf,
             ]
 
@@ -399,12 +397,12 @@ def train_models():
                 fold_val[FEATURES]
             )
 
-            scores.append(
-                accuracy_score(
-                    y_fold_val,
-                    pred_fold,
-                )
+            skor_fold = accuracy_score(
+                y_fold_val,
+                pred_fold,
             )
+
+            scores.append(skor_fold)
 
         metrics[name] = {
             "accuracy": accuracy,
@@ -426,8 +424,7 @@ def train_models():
             ),
         }
 
-    # Batas kategori relatif untuk aturan FC.
-    # Batas dihitung dari data latih, bukan seluruh dataset.
+    # Batas kategori untuk aturan FC dari data latih.
     thresholds = {
         fitur: {
             "rendah": X_train[fitur].quantile(1 / 3),
@@ -436,19 +433,20 @@ def train_models():
         for fitur in FEATURES
     }
 
-    # Gabungkan label untuk kebutuhan tampilan aplikasi.
-    data_tampil = pd.concat(
+    # Tambahkan kategori untuk kebutuhan evaluasi,
+    # tetapi kolom ini tidak ditampilkan sebagai kolom sumber.
+    data_model = pd.concat(
         [train_df, test_df],
         ignore_index=True,
     )
 
-    data_tampil = (
-        data_tampil.sort_values("date")
+    data_model = (
+        data_model.sort_values("date")
         .reset_index(drop=True)
     )
 
     return (
-        data_tampil,
+        data_model,
         dt,
         nb,
         metrics,
@@ -462,68 +460,25 @@ def train_models():
 # =========================================================
 
 RULES = [
-    (
-        "R1",
-        [("PM10", "tinggi"), ("NO2", "tinggi")],
-        "Tinggi",
-        0.80,
-    ),
-    (
-        "R2",
-        [("PM10", "tinggi"), ("SO2", "tinggi")],
-        "Tinggi",
-        0.75,
-    ),
-    (
-        "R3",
-        [("NO2", "tinggi"), ("CO", "tinggi")],
-        "Tinggi",
-        0.70,
-    ),
-    (
-        "R4",
-        [("PM10", "rendah"), ("NO2", "rendah")],
-        "Rendah",
-        0.80,
-    ),
-    (
-        "R5",
-        [("PM10", "rendah"), ("SO2", "rendah")],
-        "Rendah",
-        0.70,
-    ),
-    (
-        "R6",
-        [("CO", "rendah"), ("NO2", "rendah")],
-        "Rendah",
-        0.65,
-    ),
-    (
-        "R7",
-        [("PM10", "sedang"), ("NO2", "sedang")],
-        "Sedang",
-        0.65,
-    ),
-    (
-        "R8",
-        [("SO2", "sedang"), ("O3", "sedang")],
-        "Sedang",
-        0.60,
-    ),
+    ("R1", [("PM10", "tinggi"), ("NO2", "tinggi")], "Tinggi", 0.80),
+    ("R2", [("PM10", "tinggi"), ("SO2", "tinggi")], "Tinggi", 0.75),
+    ("R3", [("NO2", "tinggi"), ("CO", "tinggi")], "Tinggi", 0.70),
+    ("R4", [("PM10", "rendah"), ("NO2", "rendah")], "Rendah", 0.80),
+    ("R5", [("PM10", "rendah"), ("SO2", "rendah")], "Rendah", 0.70),
+    ("R6", [("CO", "rendah"), ("NO2", "rendah")], "Rendah", 0.65),
+    ("R7", [("PM10", "sedang"), ("NO2", "sedang")], "Sedang", 0.65),
+    ("R8", [("SO2", "sedang"), ("O3", "sedang")], "Sedang", 0.60),
 ]
 
 
 def run_rules(values, thresholds):
     facts = {}
 
-    # Tentukan kategori relatif setiap parameter.
     for fitur in FEATURES:
         if values[fitur] <= thresholds[fitur]["rendah"]:
             facts[fitur] = "rendah"
-
         elif values[fitur] <= thresholds[fitur]["tinggi"]:
             facts[fitur] = "sedang"
-
         else:
             facts[fitur] = "tinggi"
 
@@ -533,14 +488,11 @@ def run_rules(values, thresholds):
         for label in LABELS
     }
 
-    # Periksa aturan IF-THEN.
     for code, conditions, conclusion, cf_rule in RULES:
-        cocok = all(
+        if all(
             facts[fitur] == kategori
             for fitur, kategori in conditions
-        )
-
-        if cocok:
+        ):
             active.append({
                 "Aturan": code,
                 "Kondisi": " DAN ".join(
@@ -551,7 +503,6 @@ def run_rules(values, thresholds):
                 "CF aturan": cf_rule,
             })
 
-            # Kombinasi CF untuk kesimpulan yang sama.
             old = combined[conclusion]
 
             combined[conclusion] = (
@@ -567,7 +518,6 @@ def run_rules(values, thresholds):
             combined,
         )
 
-    # Pilih kesimpulan dengan CF terbesar.
     conclusion = max(
         LABELS,
         key=lambda label: combined[label],
@@ -583,7 +533,7 @@ def run_rules(values, thresholds):
 
 
 # =========================================================
-# 5. MENYIAPKAN MODEL UNTUK APLIKASI
+# 5. MENYIAPKAN MODEL
 # =========================================================
 
 try:
@@ -616,10 +566,10 @@ st.write(
 
 st.warning(
     "Kategori Rendah, Sedang, dan Tinggi merupakan kategori "
-    "relatif berdasarkan pembagian tertil PM2.5 pada data latih, "
-    "bukan kategori ISPU resmi. Satuan dan periode rata-rata "
-    "polutan perlu diverifikasi sebelum hasil digunakan untuk "
-    "keputusan kesehatan."
+    "relatif berdasarkan tertil PM2.5 pada data latih, bukan "
+    "kategori ISPU resmi. Satuan dan periode rata-rata polutan "
+    "perlu diverifikasi sebelum hasil digunakan untuk keputusan "
+    "kesehatan."
 )
 
 with st.sidebar:
@@ -636,18 +586,18 @@ with st.sidebar:
     )
 
     st.write(
-        "**Sumber:** data historis AQICN "
-        "Kendari Mandonga yang disiapkan untuk proyek ini."
+        "**Sumber:** data historis AQICN Kendari Mandonga "
+        "yang disiapkan untuk proyek ini."
     )
 
     st.caption(
-        "Bobot Certainty Factor merupakan bobot awal prototipe "
+        "Bobot CF merupakan bobot awal prototipe "
         "dan belum divalidasi oleh pakar."
     )
 
 
 # =========================================================
-# 7. NAVIGASI TAB
+# 7. TAB NAVIGASI
 # =========================================================
 
 tab_demo, tab_eval, tab_data, tab_method = st.tabs([
@@ -712,7 +662,6 @@ with tab_demo:
             columns=FEATURES,
         )
 
-        # Prediksi menggunakan kedua model ML.
         dt_pred = str(
             model_dt.predict(row)[0]
         )
@@ -721,7 +670,6 @@ with tab_demo:
             model_nb.predict(row)[0]
         )
 
-        # Prediksi berbasis aturan FC dan CF.
         (
             facts,
             active,
@@ -734,20 +682,9 @@ with tab_demo:
 
         a, b, c = st.columns(3)
 
-        a.metric(
-            "Decision Tree",
-            dt_pred,
-        )
-
-        b.metric(
-            "Naive Bayes",
-            nb_pred,
-        )
-
-        c.metric(
-            "Forward Chaining + CF",
-            cf_pred,
-        )
+        a.metric("Decision Tree", dt_pred)
+        b.metric("Naive Bayes", nb_pred)
+        c.metric("Forward Chaining + CF", cf_pred)
 
         if cf_pred != "Belum dapat ditentukan":
             st.metric(
@@ -760,7 +697,6 @@ with tab_demo:
                 "Sistem tidak memaksakan kesimpulan."
             )
 
-        # Fakta yang terbentuk.
         st.markdown("#### Fakta yang Terbentuk")
 
         fakta_df = pd.DataFrame([
@@ -778,7 +714,6 @@ with tab_demo:
             use_container_width=True,
         )
 
-        # Aturan aktif.
         st.markdown("#### Aturan yang Aktif")
 
         if active:
@@ -789,11 +724,9 @@ with tab_demo:
             )
         else:
             st.write(
-                "Tidak ada aturan yang aktif "
-                "untuk kombinasi nilai ini."
+                "Tidak ada aturan yang aktif untuk kombinasi ini."
             )
 
-        # CF per kategori.
         st.markdown("#### CF Gabungan per Kategori")
 
         cf_df = pd.DataFrame([
@@ -812,7 +745,7 @@ with tab_demo:
         )
 
         st.caption(
-            "Nilai CF menunjukkan dukungan dari aturan prototipe, "
+            "CF menunjukkan dukungan dari aturan prototipe, "
             "bukan probabilitas terkalibrasi atau pengukuran "
             "ISPU resmi."
         )
@@ -843,7 +776,6 @@ with tab_eval:
         use_container_width=True,
     )
 
-    # Skor cross-validation.
     st.subheader("Hasil Cross-Validation 5-Fold")
 
     for name, hasil in metrics.items():
@@ -870,10 +802,7 @@ with tab_eval:
             f"{hasil['cv']:.2%}"
         )
 
-    # Distribusi kategori.
-    st.subheader(
-        "Distribusi Kategori pada Setiap Fold"
-    )
+    st.subheader("Distribusi Kategori pada Setiap Fold")
 
     fold_info_df = pd.DataFrame(
         metrics["Decision Tree"]["fold_distribution"]
@@ -885,10 +814,7 @@ with tab_eval:
         use_container_width=True,
     )
 
-    # Perubahan nilai fitur.
-    st.subheader(
-        "Perubahan Nilai Polutan pada Setiap Fold"
-    )
+    st.subheader("Perubahan Nilai Polutan pada Setiap Fold")
 
     fitur_df = pd.DataFrame(
         metrics["Decision Tree"]["fold_features"]
@@ -905,7 +831,6 @@ with tab_eval:
         use_container_width=True,
     )
 
-    # Classification report dan confusion matrix.
     st.subheader("Detail Evaluasi Model")
 
     for name, hasil in metrics.items():
@@ -949,36 +874,15 @@ with tab_eval:
 # =========================================================
 
 with tab_data:
+    # Hanya gunakan kolom asli dataset.
+    # Kolom Kategori tidak ikut dihitung atau ditampilkan.
     data_tampil = (
-        data.sort_values("date")
+        data[DATA_COLUMNS]
+        .sort_values("date")
         .reset_index(drop=True)
     )
 
-    st.subheader("Pemeriksaan Kualitas Dataset")
-
-    col1, col2, col3 = st.columns(3)
-
-    col1.metric(
-        "Baris Awal",
-        f"{ringkasan_dataset['jumlah_baris_awal']:,}",
-    )
-
-    col2.metric(
-        "Baris Valid",
-        f"{ringkasan_dataset['jumlah_baris_valid']:,}",
-    )
-
-    col3.metric(
-        "Baris Dibuang",
-        f"{ringkasan_dataset['jumlah_baris_dibuang']:,}",
-    )
-
-    st.caption(
-        "Baris valid adalah data yang lolos pemeriksaan tanggal "
-        "dan nilai polutan. Baris yang tidak valid akan dibuang."
-    )
-
-    st.subheader("Informasi Dataset")
+    st.subheader("Ringkasan Dataset")
 
     col1, col2, col3 = st.columns(3)
 
@@ -989,19 +893,48 @@ with tab_data:
 
     col2.metric(
         "Jumlah Kolom",
-        f"{len(data_tampil.columns)}",
+        f"{len(DATA_COLUMNS)}",
     )
 
     col3.metric(
         "Jumlah Parameter Polutan",
-        "6",
+        f"{len(FEATURES) + 1}",
     )
 
     st.caption(
-        f"Rentang tanggal: "
+        f"Periode data: "
         f"{data_tampil['date'].min():%d-%m-%Y} sampai "
         f"{data_tampil['date'].max():%d-%m-%Y}"
     )
+
+    # Detail pemeriksaan disimpan dalam panel lipat.
+    with st.expander("Detail Pemeriksaan Kualitas Dataset"):
+        col1, col2, col3 = st.columns(3)
+
+        col1.metric(
+            "Baris Awal",
+            f"{ringkasan_dataset['jumlah_baris_awal']:,}",
+        )
+
+        col2.metric(
+            "Baris Valid",
+            f"{ringkasan_dataset['jumlah_baris_valid']:,}",
+        )
+
+        col3.metric(
+            "Baris Dibuang",
+            f"{ringkasan_dataset['jumlah_baris_dibuang']:,}",
+        )
+
+        st.write(
+            "Jumlah tanggal duplikat: "
+            f"{ringkasan_dataset['jumlah_tanggal_duplikat']}"
+        )
+
+        st.caption(
+            "Pemeriksaan meliputi tanggal dan nilai numerik yang valid, "
+            "nilai kosong, tanggal duplikat, serta nilai polutan negatif."
+        )
 
     st.subheader("Data Lengkap")
 
@@ -1015,13 +948,14 @@ with tab_data:
     st.download_button(
         label="Unduh Dataset CSV",
         data=data_tampil.to_csv(
-            index=False
+            index=False,
+            date_format="%Y-%m-%d",
         ).encode("utf-8"),
         file_name="dataset_kualitas_udara_kendari.csv",
         mime="text/csv",
     )
 
-    st.subheader("Ringkasan Statistik Parameter")
+    st.subheader("Statistik Deskriptif")
 
     statistik = data_tampil[
         FEATURES + ["PM2.5"]
@@ -1043,15 +977,14 @@ with tab_method:
     st.markdown(
         """
         1. Data historis kualitas udara digabungkan berdasarkan tanggal.
-        2. Data diperiksa dan diurutkan secara kronologis.
-        3. Kategori relatif dibentuk dari tertil nilai PM2.5 pada data latih.
+        2. Dataset diperiksa dan diurutkan secara kronologis.
+        3. Kategori relatif dibentuk dari tertil PM2.5 pada data latih.
         4. Data dibagi menjadi 80% data latih dan 20% data uji berdasarkan waktu.
         5. Decision Tree dan Gaussian Naive Bayes dilatih dan dievaluasi.
         6. Cross-validation menggunakan TimeSeriesSplit dengan lima fold.
         7. Input pengguna diproses oleh kedua model klasifikasi.
         8. Forward Chaining memeriksa delapan aturan IF–THEN.
-        9. Certainty Factor menggabungkan dukungan aturan yang menghasilkan
-           kesimpulan kategori yang sama.
+        9. Certainty Factor menggabungkan dukungan aturan dengan kesimpulan sama.
         """
     )
 
@@ -1059,18 +992,18 @@ with tab_method:
 
     st.markdown(
         """
-        - Dataset berisi ringkasan historis; satuan dan periode rata-rata
+        - Dataset merupakan ringkasan historis; satuan dan periode rata-rata
           polutan belum diverifikasi sepenuhnya.
         - Kategori relatif bukan kategori ISPU resmi.
-        - Hasil prediksi tidak boleh digunakan sebagai pengganti informasi
-          resmi atau sebagai dasar keputusan medis.
+        - Hasil prediksi tidak menggantikan informasi resmi atau menjadi
+          dasar keputusan medis.
         - Bobot Certainty Factor merupakan asumsi awal dan belum divalidasi
           oleh pakar.
         - Forward Chaining dan Certainty Factor menghasilkan kesimpulan
           berbasis aturan secara terpisah dari prediksi model ML.
         - Evaluasi berdasarkan urutan waktu digunakan untuk mengurangi
           risiko penggunaan informasi masa depan dalam pelatihan.
-        - Pengembangan berikutnya memerlukan pemeriksaan kualitas data,
+        - Pengembangan selanjutnya memerlukan pemeriksaan kualitas data,
           validasi pakar, dan evaluasi lanjutan.
         """
     )
