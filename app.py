@@ -5,7 +5,7 @@ import pandas as pd
 import numpy as np
 from pathlib import Path
 
-from sklearn.model_selection import TimeSeriesSplit, cross_val_score
+from sklearn.model_selection import TimeSeriesSplit
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.naive_bayes import GaussianNB
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
@@ -97,16 +97,48 @@ def train_models():
 
     fold_distribution = []
 
-    for fold, (train_idx, val_idx) in enumerate(cv.split(X_train), start=1):
+    for fold, (train_idx, val_idx) in enumerate(
+        cv.split(X_train), start=1
+    ):
+        fold_train = train_df.iloc[train_idx].copy()
+        fold_val = train_df.iloc[val_idx].copy()
+
+        # Batas kategori dihitung hanya dari data latih fold
+        batas_rendah_fold = fold_train["PM2.5"].quantile(1 / 3)
+        batas_tinggi_fold = fold_train["PM2.5"].quantile(2 / 3)
+
+        bins_fold = [
+            -np.inf,
+            batas_rendah_fold,
+            batas_tinggi_fold,
+            np.inf
+        ]
+
+        # Terapkan batas yang sama pada data latih dan validasi
+        y_fold_train = pd.cut(
+            fold_train["PM2.5"],
+            bins=bins_fold,
+            labels=LABELS,
+            include_lowest=True
+        )
+
+        y_fold_val = pd.cut(
+            fold_val["PM2.5"],
+            bins=bins_fold,
+            labels=LABELS,
+            include_lowest=True
+        )
+
         fold_distribution.append({
             "Fold": fold,
-            "Latih Rendah": int((y_train.iloc[train_idx] == "Rendah").sum()),
-            "Latih Sedang": int((y_train.iloc[train_idx] == "Sedang").sum()),
-            "Latih Tinggi": int((y_train.iloc[train_idx] == "Tinggi").sum()),
-            "Validasi Rendah": int((y_train.iloc[val_idx] == "Rendah").sum()),
-            "Validasi Sedang": int((y_train.iloc[val_idx] == "Sedang").sum()),
-            "Validasi Tinggi": int((y_train.iloc[val_idx] == "Tinggi").sum())
+            "Latih Rendah": int((y_fold_train == "Rendah").sum()),
+            "Latih Sedang": int((y_fold_train == "Sedang").sum()),
+            "Latih Tinggi": int((y_fold_train == "Tinggi").sum()),
+            "Validasi Rendah": int((y_fold_val == "Rendah").sum()),
+            "Validasi Sedang": int((y_fold_val == "Sedang").sum()),
+            "Validasi Tinggi": int((y_fold_val == "Tinggi").sum())
         })
+
 
 
     for name, model in [
