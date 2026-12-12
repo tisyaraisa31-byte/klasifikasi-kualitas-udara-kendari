@@ -283,7 +283,9 @@ with tab_eval:
         fold_info_df,
         hide_index=True,
         use_container_width=True
-    )    st.subheader("Perubahan Nilai Polutan Setiap Fold")
+    )    
+    
+    st.subheader("Perubahan Nilai Polutan Setiap Fold")
 
     fitur_df = pd.DataFrame(
         metrics["Decision Tree"]["fold_features"]
