@@ -2,8 +2,7 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 from pathlib import Path
-from sklearn.model_selection import train_test_split, StratifiedKFold, cross_val_score
-from sklearn.tree import DecisionTreeClassifier
+from sklearn.model_selection import TimeSeriesSplit, cross_val_scorefrom sklearn.tree import DecisionTreeClassifier
 from sklearn.naive_bayes import GaussianNB
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
 
@@ -20,31 +19,108 @@ def load_data():
     df[FEATURES + ["PM2.5"]] = df[FEATURES + ["PM2.5"]].apply(pd.to_numeric, errors="coerce")
     return df.dropna()
 
+
 @st.cache_resource
 def train_models():
     df = load_data()
-    df["Kategori"] = pd.qcut(df["PM2.5"], q=3, labels=LABELS, duplicates="drop")
-    df = df.dropna(subset=["Kategori"])
-    X, y = df[FEATURES], df["Kategori"]
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=0.20, random_state=42, stratify=y
+
+    # Urutkan data berdasarkan tanggal
+    df = df.sort_values("date").reset_index(drop=True)
+
+    # Bagi data secara kronologis: 80% awal untuk latih,
+    # 20% terakhir untuk uji
+    split_idx = int(len(df) * 0.80)
+
+    train_df = df.iloc[:split_idx].copy()
+    test_df = df.iloc[split_idx:].copy()
+
+    # Tentukan batas kategori PM2.5 dari data latih saja
+    batas_rendah = train_df["PM2.5"].quantile(1/3)
+    batas_tinggi = train_df["PM2.5"].quantile(2/3)
+
+    if batas_rendah >= batas_tinggi:
+        raise ValueError("Batas kategori PM2.5 tidak dapat dibentuk.")
+
+    # Terapkan batas yang sama pada data latih dan data uji
+    bins = [-np.inf, batas_rendah, batas_tinggi, np.inf]
+
+    train_df["Kategori"] = pd.cut(
+        train_df["PM2.5"],
+        bins=bins,
+        labels=LABELS,
+        include_lowest=True
     )
+
+    test_df["Kategori"] = pd.cut(
+        test_df["PM2.5"],
+        bins=bins,
+        labels=LABELS,
+        include_lowest=True
+    )
+
+    # Siapkan fitur dan target
+    X_train = train_df[FEATURES]
+    y_train = train_df["Kategori"]
+
+    X_test = test_df[FEATURES]
+    y_test = test_df["Kategori"]
+
+    # Latih model
     dt = DecisionTreeClassifier(max_depth=5, random_state=42)
     nb = GaussianNB()
+
     dt.fit(X_train, y_train)
     nb.fit(X_train, y_train)
-    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+
+    # Validasi silang berdasarkan urutan waktu
+    cv = TimeSeriesSplit(n_splits=5)
+
     metrics = {}
-    for name, model in [("Decision Tree", dt), ("Naive Bayes", nb)]:
+
+    for name, model in [
+        ("Decision Tree", dt),
+        ("Naive Bayes", nb)
+    ]:
         pred = model.predict(X_test)
-        scores = cross_val_score(model, X, y, cv=cv, scoring="accuracy")
+
+        scores = cross_val_score(
+            model,
+            X_train,
+            y_train,
+            cv=cv,
+            scoring="accuracy"
+        )
+
         metrics[name] = {
             "accuracy": accuracy_score(y_test, pred),
             "cv": scores.mean(),
-            "report": classification_report(y_test, pred, labels=LABELS, output_dict=True, zero_division=0),
-            "matrix": confusion_matrix(y_test, pred, labels=LABELS),
+            "report": classification_report(
+                y_test,
+                pred,
+                labels=LABELS,
+                output_dict=True,
+                zero_division=0
+            ),
+            "matrix": confusion_matrix(
+                y_test,
+                pred,
+                labels=LABELS
+            ),
         }
-    thresholds = {f: {"rendah": df[f].quantile(1/3), "tinggi": df[f].quantile(2/3)} for f in FEATURES}
+
+    # Batas kategori relatif untuk aturan Forward Chaining
+    # dihitung dari data latih saja
+    thresholds = {
+        f: {
+            "rendah": X_train[f].quantile(1/3),
+            "tinggi": X_train[f].quantile(2/3)
+        }
+        for f in FEATURES
+    }
+
+    # Gabungkan kembali data untuk ditampilkan di aplikasi
+    df = pd.concat([train_df, test_df]).sort_values("date")
+
     return df, dt, nb, metrics, thresholds
 
 RULES = [
