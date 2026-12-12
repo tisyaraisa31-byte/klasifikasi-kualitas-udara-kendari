@@ -501,7 +501,7 @@ with tab_data:
     
     st.subheader("Pemeriksaan Kualitas Dataset")
 
-   st.subheader("Pemeriksaan Kualitas Dataset")
+    st.subheader("Pemeriksaan Kualitas Dataset")
 
     col1, col2, col3 = st.columns(3)
 
