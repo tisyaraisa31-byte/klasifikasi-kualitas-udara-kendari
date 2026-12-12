@@ -81,6 +81,19 @@ def train_models():
 
     metrics = {}
 
+    fold_features = []
+
+    for fold, (train_idx, val_idx) in enumerate(cv.split(X_train), start=1):
+        for fitur in FEATURES:
+            fold_features.append({
+                "Fold": fold,
+                "Polutan": fitur,
+                "Rata-rata Latih": X_train.iloc[train_idx][fitur].mean(),
+                "Rata-rata Validasi": X_train.iloc[val_idx][fitur].mean(),
+                "Min Validasi": X_train.iloc[val_idx][fitur].min(),
+                "Max Validasi": X_train.iloc[val_idx][fitur].max()
+            })
+
     fold_distribution = []
 
     for fold, (train_idx, val_idx) in enumerate(cv.split(X_train), start=1):
@@ -109,6 +122,7 @@ def train_models():
         )
 
         metrics[name] = {
+            "fold_features": fold_features,
             "accuracy": accuracy_score(y_test, pred),
             "cv": scores.mean(),
             "cv_scores": scores.tolist(),
@@ -269,7 +283,24 @@ with tab_eval:
         fold_info_df,
         hide_index=True,
         use_container_width=True
+    )    st.subheader("Perubahan Nilai Polutan Setiap Fold")
+
+    fitur_df = pd.DataFrame(
+        metrics["Decision Tree"]["fold_features"]
     )
+
+    st.dataframe(
+        fitur_df.style.format({
+            "Rata-rata Latih": "{:.3f}",
+            "Rata-rata Validasi": "{:.3f}",
+            "Min Validasi": "{:.3f}",
+            "Max Validasi": "{:.3f}"
+        }),
+        hide_index=True,
+        use_container_width=True
+    )
+
+    
     for name, v in metrics.items():
         with st.expander(f"Detail evaluasi — {name}", expanded=(name == "Decision Tree")):
             report = pd.DataFrame(v["report"]).T
