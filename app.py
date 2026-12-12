@@ -1,10 +1,14 @@
+
 import streamlit as st
 import pandas as pd
 import numpy as np
 from pathlib import Path
-from sklearn.model_selection import TimeSeriesSplit, cross_val_scorefrom sklearn.tree import DecisionTreeClassifier
+
+from sklearn.model_selection import TimeSeriesSplit, cross_val_score
+from sklearn.tree import DecisionTreeClassifier
 from sklearn.naive_bayes import GaussianNB
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
+
 
 st.set_page_config(page_title="Klasifikasi Kualitas Udara Kendari", page_icon="🌿", layout="wide")
 FEATURES = ["PM10", "CO", "NO2", "SO2", "O3"]
