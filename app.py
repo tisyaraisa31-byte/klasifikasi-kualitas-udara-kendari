@@ -524,16 +524,6 @@ with tab_data:
         "Jumlah baris valid dihitung setelah konversi tipe data "
         "dan penghapusan baris dengan nilai yang tidak valid."
     )
-    col1, col2, col3 = st.columns(3)
-
-    col1.metric("Baris Awal", f"{jumlah_awal:,}")
-    col2.metric("Baris Valid", f"{jumlah_valid:,}")
-    col3.metric("Baris Dibuang", f"{jumlah_dibuang:,}")
-
-    st.caption(
-        "Baris valid adalah data setelah konversi tipe, "
-        "pembersihan nilai kosong, dan pemeriksaan nilai tak hingga."
-    )
 
     # Informasi jumlah data dan rentang tanggal
     col1, col2, col3 = st.columns(3)
