@@ -125,7 +125,7 @@ def train_models():
     # Gabungkan kembali data untuk ditampilkan di aplikasi
     df = pd.concat([train_df, test_df]).sort_values("date")
 
-return df, dt, nb, metrics, thresholds 
+    return df, dt, nb, metrics, thresholds 
 
 
 RULES = [
