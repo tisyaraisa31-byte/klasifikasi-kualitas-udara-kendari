@@ -129,6 +129,11 @@ def train_models():
 
     return df, dt, nb, metrics, thresholds
 
+for name, hasil in metrics.items():
+    st.write(name)
+    st.write("Skor setiap fold:", hasil["cv_scores"])
+    st.write("Rata-rata CV:", hasil["cv"])
+
 RULES = [
     ("R1", [("PM10", "tinggi"), ("NO2", "tinggi")], "Tinggi", 0.80),
     ("R2", [("PM10", "tinggi"), ("SO2", "tinggi")], "Tinggi", 0.75),
