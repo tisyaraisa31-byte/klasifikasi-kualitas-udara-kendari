@@ -81,6 +81,19 @@ def train_models():
 
     metrics = {}
 
+    fold_distribution = []
+
+    for fold, (train_idx, val_idx) in enumerate(cv.split(X_train), start=1):
+        fold_distribution.append({
+            "Fold": fold,
+            "Latih Rendah": int((y_train.iloc[train_idx] == "Rendah").sum()),
+            "Latih Sedang": int((y_train.iloc[train_idx] == "Sedang").sum()),
+            "Latih Tinggi": int((y_train.iloc[train_idx] == "Tinggi").sum()),
+            "Validasi Rendah": int((y_train.iloc[val_idx] == "Rendah").sum()),
+            "Validasi Sedang": int((y_train.iloc[val_idx] == "Sedang").sum()),
+            "Validasi Tinggi": int((y_train.iloc[val_idx] == "Tinggi").sum())
+        })
+
     for name, model in [
         ("Decision Tree", dt),
         ("Naive Bayes", nb)
@@ -99,6 +112,7 @@ def train_models():
             "accuracy": accuracy_score(y_test, pred),
             "cv": scores.mean(),
             "cv_scores": scores.tolist(),
+            "fold_distribution": fold_distribution,
             "report": classification_report(
                 y_test,
                 pred,
@@ -244,6 +258,18 @@ with tab_eval:
         st.write(
             f"Rata-rata CV: {hasil['cv']:.2%}"
         )
+
+        st.subheader("Distribusi Kategori pada Setiap Fold")
+
+    fold_info_df = pd.DataFrame(
+        metrics["Decision Tree"]["fold_distribution"]
+    )
+
+    st.dataframe(
+        fold_info_df,
+        hide_index=True,
+        use_container_width=True
+    )
     for name, v in metrics.items():
         with st.expander(f"Detail evaluasi — {name}", expanded=(name == "Decision Tree")):
             report = pd.DataFrame(v["report"]).T
