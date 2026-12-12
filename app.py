@@ -253,6 +253,8 @@ def train_models():
 
     # -----------------------------------------------------
     # 3B. Distribusi kategori setiap fold
+    # Menggunakan batas kategori yang sama dari data latih
+    # awal (80% data), agar definisi kelas tetap konsisten.
     # -----------------------------------------------------
 
     for fold, (train_idx, val_idx) in enumerate(
@@ -262,40 +264,8 @@ def train_models():
         fold_train = train_df.iloc[train_idx]
         fold_val = train_df.iloc[val_idx]
 
-        # Batas kategori dihitung dari bagian latih fold.
-        rendah_fold = (
-            fold_train["PM2.5"].quantile(1 / 3)
-        )
-
-        tinggi_fold = (
-            fold_train["PM2.5"].quantile(2 / 3)
-        )
-
-        if rendah_fold >= tinggi_fold:
-            raise ValueError(
-                f"Batas kategori tidak valid pada fold {fold}."
-            )
-
-        bins_fold = [
-            -np.inf,
-            rendah_fold,
-            tinggi_fold,
-            np.inf,
-        ]
-
-        y_fold_train = pd.cut(
-            fold_train["PM2.5"],
-            bins=bins_fold,
-            labels=LABELS,
-            include_lowest=True,
-        )
-
-        y_fold_val = pd.cut(
-            fold_val["PM2.5"],
-            bins=bins_fold,
-            labels=LABELS,
-            include_lowest=True,
-        )
+        y_fold_train = fold_train["Kategori"]
+        y_fold_val = fold_val["Kategori"]
 
         fold_distribution.append({
             "Fold": fold,
@@ -319,24 +289,23 @@ def train_models():
             ),
         })
 
+
     # -----------------------------------------------------
     # 3C. Evaluasi kedua model
+    # Batas kategori sama untuk seluruh fold.
     # -----------------------------------------------------
 
     for name, model in [
         ("Decision Tree", dt),
         ("Naive Bayes", nb),
     ]:
-        # Evaluasi pada data uji kronologis.
+        # Evaluasi akhir pada data uji kronologis 20%.
         pred = model.predict(X_test)
 
-        accuracy = accuracy_score(
-            y_test,
-            pred,
-        )
-
+        accuracy = accuracy_score(y_test, pred)
         scores = []
 
+        # Validasi silang berdasarkan urutan waktu.
         for fold, (train_idx, val_idx) in enumerate(
             cv.split(X_train),
             start=1,
@@ -344,47 +313,9 @@ def train_models():
             fold_train = train_df.iloc[train_idx]
             fold_val = train_df.iloc[val_idx]
 
-            rendah_fold = (
-                fold_train["PM2.5"].quantile(1 / 3)
-            )
-
-            tinggi_fold = (
-                fold_train["PM2.5"].quantile(2 / 3)
-            )
-
-            if rendah_fold >= tinggi_fold:
-                raise ValueError(
-                    f"Batas kategori tidak valid pada fold {fold}."
-                )
-
-            bins_fold = [
-                -np.inf,
-                rendah_fold,
-                tinggi_fold,
-                np.inf,
-            ]
-
-            y_fold_train = pd.cut(
-                fold_train["PM2.5"],
-                bins=bins_fold,
-                labels=LABELS,
-                include_lowest=True,
-            )
-
-            y_fold_val = pd.cut(
-                fold_val["PM2.5"],
-                bins=bins_fold,
-                labels=LABELS,
-                include_lowest=True,
-            )
-
-            if (
-                y_fold_train.isna().any()
-                or y_fold_val.isna().any()
-            ):
-                raise ValueError(
-                    f"Ada label kosong pada fold {fold}."
-                )
+            # Gunakan label dari batas kategori data latih awal.
+            y_fold_train = fold_train["Kategori"]
+            y_fold_val = fold_val["Kategori"]
 
             model_fold = clone(model)
 
@@ -402,10 +333,10 @@ def train_models():
                 pred_fold,
             )
 
-            scores.append(skor_fold)
+            scores.append(float(skor_fold))
 
         metrics[name] = {
-            "accuracy": accuracy,
+            "accuracy": float(accuracy),
             "cv": float(np.mean(scores)),
             "cv_scores": scores,
             "fold_features": fold_features,
@@ -423,6 +354,7 @@ def train_models():
                 labels=LABELS,
             ),
         }
+
 
     # Batas kategori untuk aturan FC dari data latih.
     thresholds = {
