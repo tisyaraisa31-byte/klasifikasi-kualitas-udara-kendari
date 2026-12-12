@@ -365,14 +365,14 @@ def run_rules(values, thresholds):
     return facts, active, conclusion, combined[conclusion], combined
 
 try:
-(
-    data,
-    model_dt,
-    model_nb,
-    metrics,
-    thresholds,
-    ringkasan_dataset
-) = train_models()
+    (
+        data,
+        model_dt,
+        model_nb,
+        metrics,
+        thresholds,
+        ringkasan_dataset
+    ) = train_models()
 
 except Exception as e:
     st.error(f"Data atau model gagal disiapkan: {e}")
