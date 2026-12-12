@@ -151,12 +151,45 @@ with tab_eval:
             st.write("Confusion matrix")
             st.dataframe(cm, use_container_width=True)
 
+
 with tab_data:
-    st.subheader("Cuplikan dataset")
-    st.dataframe(data.head(20), hide_index=True, use_container_width=True)
-    st.download_button("Unduh dataset CSV", data=data.to_csv(index=False).encode("utf-8"), file_name="dataset_kualitas_udara_kendari.csv", mime="text/csv")
-    st.write("Ringkasan statistik parameter")
-    st.dataframe(data[FEATURES + ["PM2.5"]].describe().T, use_container_width=True)
+    st.subheader("Pratinjau Dataset Lengkap")
+
+    # Pastikan data diurutkan berdasarkan tanggal
+    data_tampil = data.sort_values("date").reset_index(drop=True)
+
+    # Informasi jumlah data dan rentang tanggal
+    col1, col2, col3 = st.columns(3)
+    col1.metric("Jumlah Baris", f"{len(data_tampil):,}")
+    col2.metric("Jumlah Kolom", f"{len(data_tampil.columns)}")
+    col3.metric("Jumlah Parameter Polutan", "6")
+
+    st.caption(
+        f"Rentang tanggal: "
+        f"{data_tampil['date'].min():%d-%m-%Y} sampai "
+        f"{data_tampil['date'].max():%d-%m-%Y}"
+    )
+
+    # Tampilkan seluruh baris, bukan hanya 20 baris pertama
+    st.dataframe(
+        data_tampil,
+        hide_index=True,
+        use_container_width=True,
+        height=500
+    )
+
+    st.download_button(
+        "Unduh dataset CSV",
+        data=data_tampil.to_csv(index=False).encode("utf-8"),
+        file_name="dataset_kualitas_udara_kendari.csv",
+        mime="text/csv"
+    )
+
+    st.subheader("Ringkasan Statistik Parameter")
+    st.dataframe(
+        data_tampil[FEATURES + ["PM2.5"]].describe().T,
+        use_container_width=True
+    )
 
 with tab_method:
     st.subheader("Alur sistem")
