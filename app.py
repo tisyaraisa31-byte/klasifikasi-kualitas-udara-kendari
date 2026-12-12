@@ -251,71 +251,120 @@ def train_models():
                 ),
             })
 
+
     # -----------------------------------------------------
-    # 3B. Distribusi kategori setiap fold
-    # Menggunakan batas kategori yang sama dari data latih
-    # awal (80% data), agar definisi kelas tetap konsisten.
+    # 3B. Distribusi kategori pada setiap fold
+    # Batas kategori dihitung hanya dari data latih fold.
     # -----------------------------------------------------
 
+    fold_distribution = []
+    cv_splits = list(cv.split(X_train))
+
     for fold, (train_idx, val_idx) in enumerate(
-        cv.split(X_train),
-        start=1,
+        cv_splits, start=1
     ):
         fold_train = train_df.iloc[train_idx]
         fold_val = train_df.iloc[val_idx]
 
-        y_fold_train = fold_train["Kategori"]
-        y_fold_val = fold_val["Kategori"]
+        # Batas kategori dihitung dari PM2.5 data latih fold.
+        batas_rendah_fold = fold_train["PM2.5"].quantile(1 / 3)
+        batas_tinggi_fold = fold_train["PM2.5"].quantile(2 / 3)
+
+        if batas_rendah_fold >= batas_tinggi_fold:
+            raise ValueError(
+                f"Batas kategori tidak valid pada fold {fold}."
+            )
+
+        # Terapkan batas yang sama pada data latih dan validasi.
+        y_fold_train = pd.cut(
+            fold_train["PM2.5"],
+            bins=[
+                -np.inf,
+                batas_rendah_fold,
+                batas_tinggi_fold,
+                np.inf,
+            ],
+            labels=LABELS,
+            include_lowest=True,
+        )
+
+        y_fold_val = pd.cut(
+            fold_val["PM2.5"],
+            bins=[
+                -np.inf,
+                batas_rendah_fold,
+                batas_tinggi_fold,
+                np.inf,
+            ],
+            labels=LABELS,
+            include_lowest=True,
+        )
 
         fold_distribution.append({
             "Fold": fold,
-            "Latih Rendah": int(
-                (y_fold_train == "Rendah").sum()
-            ),
-            "Latih Sedang": int(
-                (y_fold_train == "Sedang").sum()
-            ),
-            "Latih Tinggi": int(
-                (y_fold_train == "Tinggi").sum()
-            ),
-            "Validasi Rendah": int(
-                (y_fold_val == "Rendah").sum()
-            ),
-            "Validasi Sedang": int(
-                (y_fold_val == "Sedang").sum()
-            ),
-            "Validasi Tinggi": int(
-                (y_fold_val == "Tinggi").sum()
-            ),
+            "Latih Rendah": int((y_fold_train == "Rendah").sum()),
+            "Latih Sedang": int((y_fold_train == "Sedang").sum()),
+            "Latih Tinggi": int((y_fold_train == "Tinggi").sum()),
+            "Validasi Rendah": int((y_fold_val == "Rendah").sum()),
+            "Validasi Sedang": int((y_fold_val == "Sedang").sum()),
+            "Validasi Tinggi": int((y_fold_val == "Tinggi").sum()),
         })
 
-
     # -----------------------------------------------------
-    # 3C. Evaluasi kedua model
-    # Batas kategori sama untuk seluruh fold.
+    # 3C. Evaluasi Decision Tree dan Naive Bayes
     # -----------------------------------------------------
 
     for name, model in [
         ("Decision Tree", dt),
         ("Naive Bayes", nb),
     ]:
-        # Evaluasi akhir pada data uji kronologis 20%.
+        # Evaluasi pada data uji kronologis 20%.
         pred = model.predict(X_test)
 
         accuracy = accuracy_score(y_test, pred)
         scores = []
 
-        # Validasi silang berdasarkan urutan waktu.
         for fold, (train_idx, val_idx) in enumerate(
-            cv.split(X_train),
-            start=1,
+            cv_splits, start=1
         ):
             fold_train = train_df.iloc[train_idx]
             fold_val = train_df.iloc[val_idx]
 
-            # Gunakan label dari batas kategori data latih awal.
-            y_fold_train = fold_train["Kategori"]
-            y_fold_val = fold_val["Kategori"]
+            # Hitung batas kategori hanya dari data latih fold.
+            batas_rendah_fold = fold_train["PM2.5"].quantile(1 / 3)
+            batas_tinggi_fold = fold_train["PM2.5"].quantile(2 / 3)
+
+            if batas_rendah_fold >= batas_tinggi_fold:
+                raise ValueError(
+                    f"Batas kategori tidak valid pada fold {fold}."
+                )
+
+            bins_fold = [
+                -np.inf,
+                batas_rendah_fold,
+                batas_tinggi_fold,
+                np.inf,
+            ]
+
+            y_fold_train = pd.cut(
+                fold_train["PM2.5"],
+                bins=bins_fold,
+                labels=LABELS,
+                include_lowest=True,
+            )
+
+            y_fold_val = pd.cut(
+                fold_val["PM2.5"],
+                bins=bins_fold,
+                labels=LABELS,
+                include_lowest=True,
+            )
+
+            # Pastikan label valid sebelum melatih model.
+            if y_fold_train.isna().any() or y_fold_val.isna().any():
+                raise ValueError(
+                    f"Ada label kategori kosong pada fold {fold}."
+                )
 
             model_fold = clone(model)
 
