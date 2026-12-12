@@ -326,7 +326,7 @@ def train_models():
     # Gabungkan kembali data untuk ditampilkan di aplikasi
     df = pd.concat([train_df, test_df]).sort_values("date")
 
-return df, dt, nb, metrics, thresholds, ringkasan_dataset
+    return df, dt, nb, metrics, thresholds, ringkasan_dataset
 
 RULES = [
     ("R1", [("PM10", "tinggi"), ("NO2", "tinggi")], "Tinggi", 0.80),
