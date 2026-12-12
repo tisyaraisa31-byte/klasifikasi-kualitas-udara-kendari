@@ -97,7 +97,7 @@ def train_models():
         print(name, "Hasil setiap fold:", scores)
         print(name, "Rata-rata CV:", scores.mean())
 
-      metrics[name] = {
+     metrics[name] = {
             "accuracy": accuracy_score(y_test, pred),
             "cv": scores.mean(),
             "cv_scores": scores.tolist(),
