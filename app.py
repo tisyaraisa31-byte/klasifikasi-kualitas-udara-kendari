@@ -1,3 +1,4 @@
+from sklearn.base import clone
 
 import streamlit as st
 import pandas as pd
@@ -107,25 +108,64 @@ def train_models():
             "Validasi Tinggi": int((y_train.iloc[val_idx] == "Tinggi").sum())
         })
 
+
     for name, model in [
         ("Decision Tree", dt),
         ("Naive Bayes", nb)
     ]:
+        # Evaluasi pada 20% data terakhir
         pred = model.predict(X_test)
+        accuracy = accuracy_score(y_test, pred)
 
-        scores = cross_val_score(
-            model,
-            X_train,
-            y_train,
-            cv=cv,
-            scoring="accuracy"
-        )
+        # Validasi silang kronologis dengan batas kategori
+        # yang dihitung hanya dari data latih setiap fold
+        scores = []
+
+        for train_idx, val_idx in cv.split(X_train):
+            fold_train = train_df.iloc[train_idx].copy()
+            fold_val = train_df.iloc[val_idx].copy()
+
+            batas_rendah_fold = fold_train["PM2.5"].quantile(1 / 3)
+            batas_tinggi_fold = fold_train["PM2.5"].quantile(2 / 3)
+
+            if batas_rendah_fold >= batas_tinggi_fold:
+                raise ValueError(
+                    f"Batas kategori tidak valid pada fold {len(scores) + 1}"
+                )
+
+            bins_fold = [
+                -np.inf,
+                batas_rendah_fold,
+                batas_tinggi_fold,
+                np.inf
+            ]
+
+            y_fold_train = pd.cut(
+                fold_train["PM2.5"],
+                bins=bins_fold,
+                labels=LABELS,
+                include_lowest=True
+            )
+
+            y_fold_val = pd.cut(
+                fold_val["PM2.5"],
+                bins=bins_fold,
+                labels=LABELS,
+                include_lowest=True
+            )
+
+            model_fold = clone(model)
+            model_fold.fit(fold_train[FEATURES], y_fold_train)
+
+            pred_fold = model_fold.predict(fold_val[FEATURES])
+            skor_fold = accuracy_score(y_fold_val, pred_fold)
+            scores.append(skor_fold)
 
         metrics[name] = {
             "fold_features": fold_features,
-            "accuracy": accuracy_score(y_test, pred),
-            "cv": scores.mean(),
-            "cv_scores": scores.tolist(),
+            "accuracy": accuracy,
+            "cv": float(np.mean(scores)),
+            "cv_scores": scores,
             "fold_distribution": fold_distribution,
             "report": classification_report(
                 y_test,
@@ -140,6 +180,7 @@ def train_models():
                 labels=LABELS
             )
         }
+
     # Batas kategori relatif untuk aturan Forward Chaining
     # dihitung dari data latih saja
     thresholds = {
